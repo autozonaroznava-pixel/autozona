@@ -1,0 +1,199 @@
+
+<!DOCTYPE html>
+<html lang="sk">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#10151d">
+<title>Autozóna manager</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#10151d;color:#f2f5f8;font:15px Arial,sans-serif}
+header{padding:18px;background:#1a2330;border-bottom:1px solid #344254}
+h1{font-size:21px;margin:0}
+main{max-width:700px;margin:auto;padding:16px}
+.card{background:#1a2330;border:1px solid #344254;border-radius:14px;padding:15px;margin:12px 0}
+input,select,textarea,button{width:100%;padding:12px;margin:6px 0;border-radius:9px;border:1px solid #344254;background:#111a25;color:white;font-size:15px}
+button{background:#263b53;cursor:pointer}
+.primary{background:#42c99a;color:#08251c;font-weight:bold;border:0}
+label{color:#aab8c8;font-size:13px}
+small,.muted{color:#9eacbd}
+.hidden{display:none}
+.job{border-bottom:1px solid #344254;padding:12px 0}
+.tag{color:#42c99a}
+</style>
+</head>
+<body>
+<header><h1>🔧 Autozóna manager</h1><small>Správa autoservisu</small></header>
+<main>
+<section id="login" class="card">
+<h2>Prihlásenie</h2>
+<label>E-mail</label>
+<input id="email" type="email" placeholder="Tvoj e-mail">
+<label>Heslo</label>
+<input id="password" type="password" placeholder="Heslo">
+<button class="primary" onclick="login()">Prihlásiť sa</button>
+<p id="loginmsg" class="muted"></p>
+</section>
+
+<section id="app" class="hidden">
+<div class="card">
+<div id="welcome"></div>
+<button onclick="logout()">Odhlásiť sa</button>
+</div>
+
+<section id="owner" class="hidden">
+<div class="card">
+<h2>Nová zákazka</h2>
+<label>Zákazník</label><input id="customer" placeholder="Meno zákazníka">
+<label>Telefón</label><input id="phone" placeholder="Telefón">
+<label>EČV</label><input id="plate" placeholder="EČV">
+<label>Značka a model</label><input id="car" placeholder="Napr. Škoda Octavia">
+<label>Druh opravy</label>
+<select id="kind">
+<option>Mechanická oprava</option>
+<option>Diagnostika / elektronika</option>
+<option>Servisná prehliadka</option>
+<option>Olej a filtre</option>
+<option>Brzdy</option>
+<option>Iné</option>
+</select>
+<label>Prideliť mechanika</label>
+<select id="mechanic"></select>
+<label>Odhad ceny (€)</label><input id="price" type="number" step="0.01">
+<label>Popis opravy</label><textarea id="description"></textarea>
+<button class="primary" onclick="createJob()">Vytvoriť zákazku</button>
+<p id="createmsg" class="muted"></p>
+</div>
+</section>
+
+<div class="card">
+<h2>Moje zákazky</h2>
+<div id="jobs">Načítavam...</div>
+</div>
+</section>
+</main>
+<script>
+const URL="https://opkfcrartvhpjomivfzo.supabase.co";
+const KEY="sb_publishable_y0uhANh_gyBX2LKWMr0Y8w_YOt7Ozji";
+const db=supabase.createClient(URL,KEY);
+let user=null,role=null;
+
+async function login(){
+ const email=document.getElementById('email').value.trim();
+ const password=document.getElementById('password').value;
+ const msg=document.getElementById('loginmsg');
+ msg.textContent="Prihlasujem...";
+ const {data,error}=await db.auth.signInWithPassword({email,password});
+ if(error){msg.textContent="Chyba: "+error.message;return}
+ user=data.user;
+ await startApp();
+}
+async function startApp(){
+ const {data:p,error}=await db.from('profiles').select('*').eq('id',user.id).single();
+ if(error||!p){alert("Používateľ nemá vytvorený profil.");await logout();return}
+ role=p.role;
+ document.getElementById('login').classList.add('hidden');
+ document.getElementById('app').classList.remove('hidden');
+ document.getElementById('welcome').textContent="Prihlásený: "+(p.display_name||user.email)+" ("+role+")";
+ document.getElementById('owner').classList.toggle('hidden',role!=='owner');
+ if(role==='owner')await loadMechanics();
+ await loadJobs();
+}
+async function logout(){
+ await db.auth.signOut();
+ user=null;role=null;
+ document.getElementById('app').classList.add('hidden');
+ document.getElementById('login').classList.remove('hidden');
+}
+async function loadMechanics(){
+ const {data,error}=await db.from('profiles').select('id,display_name').eq('role','mechanic');
+ const s=document.getElementById('mechanic');
+ s.innerHTML='';
+ (data||[]).forEach(m=>{
+  const o=document.createElement('option');
+  o.value=m.id;o.textContent=m.display_name||m.id;s.appendChild(o);
+ });
+}
+async function createJob(){
+ const msg=document.getElementById('createmsg');
+ const customer=document.getElementById('customer').value.trim();
+ if(!customer){msg.textContent="Zadaj meno zákazníka.";return}
+ msg.textContent="Ukladám zákazku...";
+ const c=await db.from('customers').insert({
+  name:customer,phone:document.getElementById('phone').value
+ }).select().single();
+ if(c.error){msg.textContent="Chyba zákazníka: "+c.error.message;return}
+ let vehicleId=null;
+ const plate=document.getElementById('plate').value.trim();
+ const car=document.getElementById('car').value.trim();
+ if(plate||car){
+  const v=await db.from('vehicles').insert({
+   customer_id:c.data.id,plate:plate,brand:car
+  }).select().single();
+  if(v.error){msg.textContent="Chyba vozidla: "+v.error.message;return}
+  vehicleId=v.data.id;
+ }
+ const j=await db.from('jobs').insert({
+  customer_id:c.data.id,vehicle_id:vehicleId,
+  title:document.getElementById('kind').value,
+  description:document.getElementById('description').value,
+  mechanic_id:document.getElementById('mechanic').value,
+  mechanic_name:document.getElementById('mechanic').selectedOptions[0]?.textContent||'',
+  estimated_price:document.getElementById('price').value||null
+ });
+ if(j.error){msg.textContent="Chyba zákazky: "+j.error.message;return}
+ msg.textContent="Zákazka bola vytvorená.";
+ ['customer','phone','plate','car','price','description'].forEach(id=>document.getElementById(id).value='');
+ await loadJobs();
+}
+async function loadJobs(){
+ const box=document.getElementById('jobs');
+ box.textContent="Načítavam zákazky...";
+ let q=db.from('jobs').select('*,customers(name,phone),vehicles(plate,brand)');
+ const {data,error}=await q.order('created_at',{ascending:false});
+ if(error){box.textContent="Chyba: "+error.message;return}
+ box.innerHTML='';
+ if(!data||!data.length){box.textContent="Zatiaľ nemáš žiadne zákazky.";return}
+ for(const j of data){
+  const el=document.createElement('div');el.className='job';
+  const title=document.createElement('b');title.textContent=j.customers?.name||'Zákazník';
+  const info=document.createElement('p');info.className='muted';
+  info.textContent=(j.vehicles?.plate||'')+' '+(j.vehicles?.brand||'')+' • '+j.title;
+  const desc=document.createElement('p');desc.textContent=j.description||'Bez popisu';
+  el.append(title,info,desc);
+  if(role==='owner'){
+   const mech=document.createElement('small');mech.textContent='Mechanik: '+(j.mechanic_name||'Nepriradený');
+   el.append(mech);
+   const price=document.createElement('p');price.textContent='Odhad: '+(j.estimated_price||'—')+' €';el.append(price);
+  }else{
+   const area=document.createElement('textarea');area.placeholder='Čo si na vozidle vykonal?';
+   const hours=document.createElement('input');hours.type='number';hours.step='0.25';hours.placeholder='Odpracované hodiny';
+   const save=document.createElement('button');save.textContent='Uložiť záznam práce';
+   save.onclick=async()=>{
+    if(!area.value.trim()){alert('Napíš vykonanú prácu.');return}
+    const r=await db.from('work_records').insert({
+     job_id:j.id,description:area.value,hours:hours.value||null
+    });
+    alert(r.error?'Chyba: '+r.error.message:'Záznam uložený.');
+   };
+   const mic=document.createElement('button');mic.textContent='🎙️ Diktovať';
+   mic.onclick=()=>{
+    const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+    if(!SR){alert('Použi diktovanie na klávesnici Androidu.');return}
+    const rec=new SR();rec.lang='sk-SK';
+    rec.onresult=e=>area.value+=e.results[0][0].transcript;
+    rec.start();
+   };
+   el.append(area,hours,mic,save);
+  }
+  box.append(el);
+ }
+}
+db.auth.getSession().then(async({data})=>{
+ if(data.session){user=data.session.user;await startApp()}
+});
+</script>
+</body>
+</html>
