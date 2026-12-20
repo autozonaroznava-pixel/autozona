@@ -1,1 +1,0 @@
-# Autoz-na-Ro-ava-s.-r.-o.
